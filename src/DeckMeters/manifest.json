@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schemas.macro-deck.app/plugin-manifest-v1.schema.json",
+  "manifestVersion": 1,
+  "id": "com.remkostas.deck-meters",
+  "name": "Deck Meters",
+  "version": "0.5.0",
+  "description": "Shows the live level of a microphone or a VoiceMeeter strip as a moving bar, and offers the bitrate and dropped frames of Streamlabs Desktop as variables. Measures loudness only; never records, stores or sends audio.",
+  "icon": "Assets/icon.svg",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/remkostas/deck-meters",
+  "compatibility": { "macroDeck": ">=3.1.2" },
+  "ai": { "interaction": false, "generatedContent": false, "generatedAssets": true },
+  "entrypoints": {
+    "win-x64": {
+      "executable": "runtimes/win-x64/DeckMeters.dll",
+      "runtime": { "kind": "FrameworkDependent", "dotnetVersion": "10.0" }
+    }
+  }
+}

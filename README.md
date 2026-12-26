@@ -1,0 +1,43 @@
+# Deck Meters
+
+Live level bars for [Macro Deck](https://macro-deck.app) 3 on Windows: see on your deck whether your microphone and
+your VoiceMeeter strips really have sound.
+
+## Tiles
+
+| Tile | Shows |
+| :--- | :--- |
+| Microphone level | A moving bar for one microphone, with "No sound" and "Muted" |
+| VoiceMeeter level | A moving bar for one input strip, after its fader and mute |
+
+Add a tile in Macro Deck and open its settings to choose the microphone or strip, the text on the tile and the direction.
+
+## Variables
+
+| Variable | Value |
+| :--- | :--- |
+| `deck_meters_microphone_db` | Loudest level of the last two seconds in dB, -200 without any signal. Known while a microphone tile with "Share this level" is on screen; with several, the one on screen longest counts |
+| `deck_meters_streamlabs_bitrate_kbps` | Bitrate of the stream in Streamlabs Desktop |
+| `deck_meters_streamlabs_dropped_frames` | Dropped frames of the stream |
+| `deck_meters_streamlabs_dropped_percent` | The same, as a share of all frames |
+
+A microphone muted with its own button often still counts as open in Windows. Without any signal the level is -200, while a
+quiet room is usually far above -120, so a button can use "below -120" to show that.
+
+## Privacy
+
+The plugin measures loudness only. It never records, stores or sends sound. It talks to VoiceMeeter and Streamlabs Desktop
+on the same PC and to nothing on the internet.
+
+## Build
+
+Needs the .NET 10 SDK and `dotnet tool install --global MacroDeck.Plugin.Cli --version 3.1.2`.
+
+```
+dotnet test tests/DeckMeters.Tests
+macrodeck-plugin build --source src/DeckMeters --output artifacts
+```
+
+Install the file from `artifacts` in Macro Deck under Integrations > Install from file.
+
+Made with help from AI (Claude). Licence: [Apache 2.0](LICENSE).
