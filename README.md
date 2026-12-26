@@ -3,6 +3,8 @@
 Live level bars for [Macro Deck](https://macro-deck.app) 3 on Windows: see on your deck whether your microphone and
 your VoiceMeeter strips really have sound.
 
+<img src="docs/tiles.png" width="636" alt="Five tiles: talking, too loud, no sound, talking sideways and muted">
+
 ## Tiles
 
 | Tile | Shows |
