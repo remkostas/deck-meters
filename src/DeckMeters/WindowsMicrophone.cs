@@ -10,7 +10,7 @@ namespace DeckMeters;
 /// The meter of Windows is only used for unusual sound formats: it can ignore the recording volume.
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsMicrophone : IDisposable
+internal sealed class WindowsMicrophone : IMicrophoneCapture
 {
     private const int SilentBuffer = 2;
     private const int Capture = 1;
@@ -29,12 +29,12 @@ internal sealed class WindowsMicrophone : IDisposable
     private float[] _samples = [];
     private float _lastPeak;
 
-    public WindowsMicrophone(string namePart)
+    public WindowsMicrophone(string selector, bool useEndpointId = false)
     {
         try
         {
             var devices = Keep((IMMDeviceEnumerator)new MMDeviceEnumerator());
-            var device = Find(devices, namePart);
+            var device = useEndpointId ? FindById(devices, selector) : Find(devices, selector);
             Name = NameOf(device);
             _meter = Activate<IAudioMeterInformation>(device);
             _volume = Activate<IAudioEndpointVolume>(device);
@@ -162,6 +162,64 @@ internal sealed class WindowsMicrophone : IDisposable
         throw new InvalidOperationException($"No connected microphone has \"{namePart}\" in its name.");
     }
 
+    /// <summary>Returns the active endpoint id behind a name choice or Windows default.</summary>
+    public static string ResolveDeviceId(string namePart)
+    {
+        var comObjects = new List<object>();
+        try
+        {
+            var devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            comObjects.Add(devices);
+            IMMDevice selected;
+            if (namePart.Length == 0)
+            {
+                Check(devices.GetDefaultAudioEndpoint(Capture, Console, out selected));
+                comObjects.Add(selected);
+            }
+            else
+            {
+                Check(devices.EnumAudioEndpoints(Capture, ActiveDevices, out var list));
+                comObjects.Add(list);
+                Check(list.GetCount(out var count));
+                selected = null!;
+                for (uint i = 0; i < count; i++)
+                {
+                    Check(list.Item(i, out var candidate));
+                    comObjects.Add(candidate);
+                    if (NameOf(candidate).Contains(namePart, StringComparison.OrdinalIgnoreCase))
+                    {
+                        selected = candidate;
+                        break;
+                    }
+                }
+                if (selected is null)
+                    throw new InvalidOperationException($"No connected microphone has \"{namePart}\" in its name.");
+            }
+
+            Check(selected.GetId(out var id));
+            return id;
+        }
+        finally
+        {
+            Release(comObjects);
+        }
+    }
+
+    private IMMDevice FindById(IMMDeviceEnumerator devices, string id)
+    {
+        Check(devices.EnumAudioEndpoints(Capture, ActiveDevices, out var list));
+        Keep(list);
+        Check(list.GetCount(out var count));
+        for (uint i = 0; i < count; i++)
+        {
+            Check(list.Item(i, out var device));
+            Keep(device);
+            Check(device.GetId(out var candidate));
+            if (StringComparer.OrdinalIgnoreCase.Equals(candidate, id)) return device;
+        }
+        throw new InvalidOperationException("The selected microphone is not connected.");
+    }
+
     /// <summary>The connected microphones, as Windows names them.</summary>
     public static IReadOnlyList<string> Names()
     {
@@ -270,6 +328,7 @@ internal sealed class WindowsMicrophone : IDisposable
     {
         [PreserveSig] int Activate(ref Guid id, uint context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
         [PreserveSig] int OpenPropertyStore(uint access, out IPropertyStore properties);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
 
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

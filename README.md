@@ -19,17 +19,21 @@ Integrations > "Install from file…" in Macro Deck. It needs Macro Deck 3.1.2 o
 
 Add a tile in Macro Deck and open its settings to choose the microphone or strip, the text on the tile and the direction.
 
+## Background microphone
+
+In the plugin-wide settings, you can keep one selected microphone measured while no microphone tile is on screen. It is off by default and Windows will show the microphone as in use while enabled. A tile selecting the same physical microphone shares its capture stream. The background microphone remains the source of `deck_meters_microphone_db` even when a sharing tile watches another microphone. Turning the setting off or shutting down the plugin stops the background capture. If the selected microphone disconnects, its level becomes unavailable until it reconnects, also on another USB port. A Windows-default choice follows changes to the default microphone while measurement is running; a tile naming the previous microphone stays on that physical microphone. Saving the plugin setting restarts its monitors without requiring a Macro Deck restart.
+
 ## Variables
 
 | Variable | Value |
 | :--- | :--- |
-| `deck_meters_microphone_db` | Loudest level of the last two seconds in dB, -200 without any signal. Known while a microphone tile with "Share this level" is on screen; with several, the one on screen longest counts |
+| `deck_meters_microphone_db` | Loudest level of the last two seconds in dB, -200 without any signal. Known while background measurement is on or a microphone tile with "Share this level" is on screen; without background measurement, the oldest sharing tile counts |
 | `deck_meters_streamlabs_bitrate_kbps` | Bitrate of the stream in Streamlabs Desktop |
 | `deck_meters_streamlabs_dropped_frames` | Dropped frames of the stream |
 | `deck_meters_streamlabs_dropped_percent` | The same, as a share of all frames |
 
 A microphone muted with its own button often still counts as open in Windows. Without any signal the level is -200, while a
-quiet room is usually far above -120, so a button can use "below -120" to show that.
+quiet room is usually far above -120. A button checking "below -120" must also require an available reading, because an unavailable variable can count as below the threshold.
 
 ## Privacy
 

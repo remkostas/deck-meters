@@ -5,37 +5,53 @@ using Microsoft.Extensions.Logging;
 
 namespace DeckMeters;
 
-/// <summary>Reads the level of one microphone 20 times per second on its own thread, and reconnects by itself.</summary>
-[SupportedOSPlatform("windows")]
+internal interface IMicrophoneCapture : IDisposable
+{
+    string Name { get; }
+    (float Peak, bool Muted) Read();
+}
+
+/// <summary>Reads one endpoint on its own thread and retries after a disconnect or capture failure.</summary>
 internal sealed class MicrophoneMonitor : IDisposable
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(3);
 
-    private readonly string _device;
+    private readonly Func<IMicrophoneCapture> _open;
     private readonly Action<MeterReading> _publish;
-    private readonly SharedLevel.Share? _share;
+    private readonly Action<double?> _publishLevel;
     private readonly ILogger _logger;
+    private readonly TimeSpan _interval;
+    private readonly TimeSpan _retryDelay;
     private readonly ManualResetEventSlim _stop = new();
     private readonly Thread _thread;
+    private int _disposed;
 
-    /// <param name="shared">Gets the exact level in dB, unless the tile does not share it.</param>
-    public MicrophoneMonitor(string device, Action<MeterReading> publish, SharedLevel? shared, ILogger logger)
+    [SupportedOSPlatform("windows")]
+    public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?> publishLevel, ILogger logger)
+        : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishLevel, logger, Interval, RetryDelay)
     {
-        (_device, _publish, _share, _logger) = (device, publish, shared?.Open(), logger);
+    }
+
+    internal MicrophoneMonitor(
+        Func<IMicrophoneCapture> open,
+        Action<MeterReading> publish,
+        Action<double?> publishLevel,
+        ILogger logger,
+        TimeSpan interval,
+        TimeSpan retryDelay)
+    {
+        (_open, _publish, _publishLevel, _logger, _interval, _retryDelay)
+            = (open, publish, publishLevel, logger, interval, retryDelay);
         _thread = new Thread(Run) { IsBackground = true, Name = "Microphone level" };
         _thread.Start();
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _stop.Set();
-        if (_thread.Join(TimeSpan.FromSeconds(2)))
-        {
-            _stop.Dispose();
-        }
-
-        _share?.Dispose();
+        if (_thread.Join(TimeSpan.FromSeconds(2))) _stop.Dispose();
     }
 
     private void Run()
@@ -45,17 +61,17 @@ internal sealed class MicrophoneMonitor : IDisposable
         {
             try
             {
-                using var microphone = new WindowsMicrophone(_device);
+                using var microphone = _open();
                 _logger.LogInformation("Reading the level of {Microphone}", microphone.Name);
                 lastError = string.Empty;
                 var meter = new LevelMeter();
                 var recent = new RecentLevel();
                 var clock = Stopwatch.StartNew();
-                while (!_stop.Wait(Interval))
+                while (!_stop.Wait(_interval))
                 {
                     var (peak, muted) = microphone.Read();
                     _publish(meter.Next(peak, muted, clock.Elapsed));
-                    _share?.Publish(recent.Next(peak, clock.Elapsed));
+                    _publishLevel(recent.Next(peak, clock.Elapsed));
                 }
             }
             catch (Exception exception) when (exception is COMException or InvalidOperationException
@@ -66,10 +82,9 @@ internal sealed class MicrophoneMonitor : IDisposable
                     lastError = exception.Message;
                     _logger.LogWarning("Microphone level not available: {Reason}", exception.Message);
                 }
-
                 _publish(new MeterReading(MeterStatus.NoDevice));
-                _share?.Publish(null);
-                _stop.Wait(RetryDelay);
+                _publishLevel(null);
+                _stop.Wait(_retryDelay);
             }
         }
     }
