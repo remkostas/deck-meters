@@ -35,4 +35,20 @@ public class SharedLevelTests
         share.Publish(null);
         Assert.Null(shared.Value);
     }
+
+    [Fact]
+    public void Background_is_the_source_even_when_other_tiles_are_open()
+    {
+        var shared = new SharedLevel();
+        using var tile = shared.Open();
+        tile.Publish(-10);
+        using (var background = shared.OpenBackground())
+        {
+            background.Publish(-40);
+            Assert.Equal(-40, shared.Value);
+            background.Publish(null);
+            Assert.Null(shared.Value);
+        }
+        Assert.Equal(-10, shared.Value);
+    }
 }

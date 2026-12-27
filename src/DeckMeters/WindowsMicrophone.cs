@@ -10,7 +10,7 @@ namespace DeckMeters;
 /// The meter of Windows is only used for unusual sound formats: it can ignore the recording volume.
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsMicrophone : IDisposable
+internal sealed class WindowsMicrophone : IMicrophoneDevice
 {
     private const int SilentBuffer = 2;
     private const int Capture = 1;
@@ -34,7 +34,7 @@ internal sealed class WindowsMicrophone : IDisposable
         try
         {
             var devices = Keep((IMMDeviceEnumerator)new MMDeviceEnumerator());
-            var device = Find(devices, namePart);
+            var device = Find(devices, namePart, value => Keep(value));
             Name = NameOf(device);
             _meter = Activate<IAudioMeterInformation>(device);
             _volume = Activate<IAudioEndpointVolume>(device);
@@ -93,8 +93,14 @@ internal sealed class WindowsMicrophone : IDisposable
 
     public void Dispose()
     {
-        _client?.Stop();
-        Release(_comObjects);
+        try
+        {
+            _client?.Stop();
+        }
+        finally
+        {
+            Release(_comObjects);
+        }
     }
 
     private static void Release(List<object> comObjects)
@@ -138,21 +144,22 @@ internal sealed class WindowsMicrophone : IDisposable
         return (Marshal.ReadInt16(format, 2), tag == floatTag && Marshal.ReadInt16(format, 14) == 32);
     }
 
-    private IMMDevice Find(IMMDeviceEnumerator devices, string namePart)
+    private static IMMDevice Find(IMMDeviceEnumerator devices, string namePart, Action<object> keep)
     {
         if (namePart.Length == 0)
         {
             Check(devices.GetDefaultAudioEndpoint(Capture, Console, out var standard));
-            return Keep(standard);
+            keep(standard);
+            return standard;
         }
 
         Check(devices.EnumAudioEndpoints(Capture, ActiveDevices, out var list));
-        Keep(list);
+        keep(list);
         Check(list.GetCount(out var count));
         for (uint i = 0; i < count; i++)
         {
             Check(list.Item(i, out var device));
-            Keep(device);
+            keep(device);
             if (NameOf(device).Contains(namePart, StringComparison.OrdinalIgnoreCase))
             {
                 return device;
@@ -160,6 +167,31 @@ internal sealed class WindowsMicrophone : IDisposable
         }
 
         throw new InvalidOperationException($"No connected microphone has \"{namePart}\" in its name.");
+    }
+
+    /// <summary>The Windows endpoint identity used to pool captures, regardless of how it was selected.</summary>
+    public static string ResolveDeviceId(string namePart)
+    {
+        var comObjects = new List<object>();
+        try
+        {
+            var devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            comObjects.Add(devices);
+            var device = Find(devices, namePart, comObjects.Add);
+            Check(device.GetId(out var id));
+            try
+            {
+                return Marshal.PtrToStringUni(id) ?? string.Empty;
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(id);
+            }
+        }
+        finally
+        {
+            Release(comObjects);
+        }
     }
 
     /// <summary>The connected microphones, as Windows names them.</summary>
@@ -270,6 +302,7 @@ internal sealed class WindowsMicrophone : IDisposable
     {
         [PreserveSig] int Activate(ref Guid id, uint context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
         [PreserveSig] int OpenPropertyStore(uint access, out IPropertyStore properties);
+        [PreserveSig] int GetId(out IntPtr id);
     }
 
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

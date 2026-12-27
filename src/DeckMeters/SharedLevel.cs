@@ -1,8 +1,7 @@
 namespace DeckMeters;
 
 /// <summary>
-/// Decides which tile fills the microphone level variable when several do: the one that has been on screen
-/// longest. When it closes, the next one takes over.
+/// A background owner takes precedence; otherwise the tile on screen longest fills the variable.
 /// </summary>
 internal sealed class SharedLevel
 {
@@ -16,15 +15,19 @@ internal sealed class SharedLevel
         {
             lock (_gate)
             {
-                return _shares.Count > 0 ? _shares[0].Level : null;
+                return (_shares.FirstOrDefault(share => share.Background) ?? _shares.FirstOrDefault())?.Level;
             }
         }
     }
 
     /// <returns>Dispose it when the tile closes.</returns>
-    public Share Open()
+    public Share Open() => Open(false);
+
+    public Share OpenBackground() => Open(true);
+
+    private Share Open(bool background)
     {
-        var share = new Share(this);
+        var share = new Share(this, background);
         lock (_gate)
         {
             _shares.Add(share);
@@ -33,8 +36,9 @@ internal sealed class SharedLevel
         return share;
     }
 
-    internal sealed class Share(SharedLevel owner) : IDisposable
+    internal sealed class Share(SharedLevel owner, bool background) : IDisposable
     {
+        internal bool Background { get; } = background;
         internal double? Level { get; private set; }
 
         public void Publish(double? level)

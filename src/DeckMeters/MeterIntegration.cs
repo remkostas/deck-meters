@@ -6,6 +6,7 @@ using DeckMeters.VoiceMeeter;
 using MacroDeck.Localization;
 using MacroDeck.Sdk;
 using MacroDeck.Sdk.Actions;
+using MacroDeck.Sdk.ConfigFlow;
 using MacroDeck.Sdk.Ui;
 using MacroDeck.Sdk.Variables;
 using MacroDeck.Sdk.Widgets;
@@ -20,7 +21,7 @@ namespace DeckMeters;
 /// Offers two tiles, a microphone level and a VoiceMeeter level, with their settings. Also offers variables: the
 /// exact microphone level, and the bitrate and dropped frames of Streamlabs Desktop.
 /// </summary>
-public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPluginIntegration, IWidgetTypeProvider, IUiProvider, IVariableProvider
+public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPluginIntegration, IWidgetTypeProvider, IUiProvider, IVariableProvider, IConfigFlowProvider
 {
     // Without a schema, Macro Deck's AI client tools refuse the tile as an unknown type. Other keys stay
     // allowed: Macro Deck stores its own next to these.
@@ -82,7 +83,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPlugin
     {
         DisplayName = LocalizedText.FromLiteral("Microphone level"),
         Description = LocalizedText.FromLiteral(
-            "Loudest level of the last two seconds, -200 without any signal. Only known while a microphone tile that shares its level is on screen."),
+            "Loudest level of the last two seconds, -200 without any signal. Uses the background microphone when enabled, otherwise the oldest sharing tile on screen."),
         Unit = "dB",
     };
 
@@ -98,19 +99,28 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPlugin
         "deck_meters_streamlabs_dropped_percent", 1, "Streamlabs dropped frames in percent",
         "Share of all frames of this stream that never reached the platform.", "%");
 
-    private readonly StreamlabsMonitor _streamlabs = new(logger);
+    private StreamlabsMonitor _streamlabs = new(logger);
 
-    private readonly VoiceMeeterMonitor _voiceMeeter = new(
+    private VoiceMeeterMonitor _voiceMeeter = NewVoiceMeeter(logger);
+
+    private static VoiceMeeterMonitor NewVoiceMeeter(ILogger logger) => new(
         () => OperatingSystem.IsWindows()
             ? new WindowsVoiceMeeterRemote()
             : throw new PlatformNotSupportedException("VoiceMeeter only exists for Windows."),
         logger);
 
-    private readonly SharedLevel _microphoneLevel = new();
+    private MicrophoneStreams _microphones = new(
+        (device, publish) => new MicrophoneMonitor(device, publish, logger), new SharedLevel());
+    private IDisposable? _backgroundMicrophone;
+    private bool _shutDown;
     private string _microphoneId = string.Empty;
     private string _voiceMeeterId = string.Empty;
 
     public string ProviderName => "Deck Meters";
+
+    public bool RequiresConfiguration => false;
+    public bool AllowsMultipleConfigurations => false;
+    public IConfigFlow CreateConfigFlow() => new BackgroundMicrophoneFlow();
 
     public IReadOnlyList<IActionDefinition> Actions { get; } = [];
 
@@ -124,10 +134,33 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPlugin
         new() { Kind = UiSurfaceKinds.Config, SessionMode = UiSessionModes.Exclusive },
     ];
 
-    public Task InitializeAsync(IIntegrationContext context) => Task.CompletedTask;
+    public async Task InitializeAsync(IIntegrationContext context)
+    {
+        if (_shutDown)
+        {
+            _microphones = new MicrophoneStreams(
+                (device, publish) => new MicrophoneMonitor(device, publish, logger), new SharedLevel());
+            _streamlabs = new StreamlabsMonitor(logger);
+            _voiceMeeter = NewVoiceMeeter(logger);
+            _shutDown = false;
+        }
+        _backgroundMicrophone?.Dispose();
+        _backgroundMicrophone = null;
+        var entry = (await context.Config.GetEntriesAsync()).FirstOrDefault();
+        if (entry is not null && OperatingSystem.IsWindows()
+            && await context.Config.GetStringAsync(entry.Id, "enabled") is "true")
+        {
+            var device = await context.Config.GetStringAsync(entry.Id, "device") ?? string.Empty;
+            _backgroundMicrophone = _microphones.Watch(device, _ => { }, true, background: true);
+        }
+    }
 
     public Task ShutdownAsync()
     {
+        _backgroundMicrophone?.Dispose();
+        _backgroundMicrophone = null;
+        _microphones.Dispose();
+        _shutDown = true;
         _voiceMeeter.Dispose();
         _streamlabs.Dispose();
         return Task.CompletedTask;
@@ -141,7 +174,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPlugin
 
     public ValueTask<VariableReading> ReadAsync(string localId, CancellationToken cancellationToken = default)
     {
-        object? value = localId == MicrophoneLevel.ResolvedId ? _microphoneLevel.Value
+        object? value = localId == MicrophoneLevel.ResolvedId ? _microphones.Level.Value
             : localId == Bitrate.ResolvedId ? _streamlabs.Latest()?.Bitrate
             : localId == DroppedFrames.ResolvedId ? _streamlabs.Latest()?.DroppedFrames
             : localId == DroppedPercent.ResolvedId ? _streamlabs.Latest()?.DroppedPercent
@@ -187,8 +220,8 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger) : IPlugin
         }
         else if (live && OperatingSystem.IsWindows())
         {
-            source = new MicrophoneMonitor(TileData.Text(data, "device"), reading => state.Value = reading,
-                TileData.Flag(data, "share", true) ? _microphoneLevel : null, logger);
+            source = _microphones.Watch(TileData.Text(data, "device"), reading => state.Value = reading,
+                TileData.Flag(data, "share", true));
         }
 
         return Task.FromResult<IUiSession?>(new MeterSession(view, source));
