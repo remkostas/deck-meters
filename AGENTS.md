@@ -31,5 +31,6 @@ Try each one that your change touches.
 - "Windows default" and a name can mean the same microphone. Open it only once, also after it reconnects.
 - One tile can open while the last other one closes.
 - A variable without a value counts as below any number in a Macro Deck condition.
+- When documenting microphone silence checks, recommend `deck_meters_microphone_no_signal` as the single yes/no condition and explain its unavailable state.
 
 A trap is one line: the situation to test. Add one when a bug is found late and could happen again.

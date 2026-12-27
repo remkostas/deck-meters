@@ -28,12 +28,12 @@ In the plugin-wide settings, you can keep one selected microphone measured while
 | Variable | Value |
 | :--- | :--- |
 | `deck_meters_microphone_db` | Loudest level of the last two seconds in dB, -200 without any signal. Known while background measurement is on or a microphone tile with "Share this level" is on screen; without background measurement, the oldest sharing tile counts |
+| `deck_meters_microphone_no_signal` | Boolean: true after the selected microphone has had absolutely no raw signal for two continuous seconds from measurement start; false immediately on any signal, however quiet. Unavailable when no microphone is measured or its selected source is disconnected. Uses the same source as `deck_meters_microphone_db` |
 | `deck_meters_streamlabs_bitrate_kbps` | Bitrate of the stream in Streamlabs Desktop |
 | `deck_meters_streamlabs_dropped_frames` | Dropped frames of the stream |
 | `deck_meters_streamlabs_dropped_percent` | The same, as a share of all frames |
 
-A microphone muted with its own button often still counts as open in Windows. Without any signal the level is -200, while a
-quiet room is usually far above -120. A button checking "below -120" must also require an available reading, because an unavailable variable can count as below the threshold.
+A microphone muted with its own button can still count as open in Windows. Use `deck_meters_microphone_no_signal` as the single yes/no condition for silence: it becomes true only after two continuous seconds without raw signal and is unavailable if no microphone is measured or the selected source disconnects. The older `below -120` check is error-prone because quiet sound is not no signal, and an unavailable numeric value can count as below the threshold.
 
 ## Privacy
 

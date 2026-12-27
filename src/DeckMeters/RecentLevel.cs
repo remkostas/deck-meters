@@ -1,5 +1,24 @@
 namespace DeckMeters;
 
+/// <summary>Tracks whether raw microphone samples have been silent continuously for two seconds.</summary>
+internal sealed class NoSignalDetector(TimeSpan measurementStarted)
+{
+    private static readonly TimeSpan RequiredSilence = TimeSpan.FromSeconds(2);
+    private TimeSpan? _silentSince = measurementStarted;
+
+    public bool Next(float peak, TimeSpan now)
+    {
+        if (peak > 0)
+        {
+            _silentSince = null;
+            return false;
+        }
+
+        _silentSince ??= now;
+        return now - _silentSince >= RequiredSilence;
+    }
+}
+
 /// <summary>
 /// The loudest level of the last one to two seconds, without the lower limit of the bar. An open
 /// microphone always gives some noise; one that is muted with its own button often gives none at all,

@@ -19,6 +19,18 @@ internal sealed class SharedLevel
         }
     }
 
+    /// <summary>Whether the selected microphone has had no raw signal for two seconds, or null while unavailable.</summary>
+    public bool? NoSignal
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _background is not null ? _background.NoSignal : _shares.FirstOrDefault()?.NoSignal;
+            }
+        }
+    }
+
     public Share Open(bool background = false)
     {
         var share = new Share(this, background);
@@ -42,13 +54,16 @@ internal sealed class SharedLevel
     internal sealed class Share(SharedLevel owner, bool background) : IDisposable
     {
         internal double? Level { get; private set; }
+        internal bool? NoSignal { get; private set; }
         private bool _disposed;
 
-        public void Publish(double? level)
+        public void Publish(double? level) => Publish(level, null);
+
+        public void Publish(double? level, bool? noSignal)
         {
             lock (owner._gate)
             {
-                if (!_disposed) Level = level;
+                if (!_disposed) (Level, NoSignal) = (level, noSignal);
             }
         }
 

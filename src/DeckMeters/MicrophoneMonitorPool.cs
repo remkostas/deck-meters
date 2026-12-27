@@ -6,14 +6,14 @@ internal sealed class MicrophoneMonitorPool : IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<string, string> _resolve;
-    private readonly Func<string, string, Action<MeterReading>, Action<double?>, IDisposable> _createMonitor;
+    private readonly Func<string, string, Action<MeterReading>, Action<double?, bool?>, IDisposable> _createMonitor;
     private bool _disposed;
     private int _reconcileQueued;
     private long _nextDefaultCheck;
 
     public MicrophoneMonitorPool(
         Func<string, string> resolve,
-        Func<string, string, Action<MeterReading>, Action<double?>, IDisposable> createMonitor)
+        Func<string, string, Action<MeterReading>, Action<double?, bool?>, IDisposable> createMonitor)
         => (_resolve, _createMonitor) = (resolve, createMonitor);
 
     public IDisposable Watch(string selector, Action<MeterReading> publish, SharedLevel? shared = null, bool background = false)
@@ -31,7 +31,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
             {
                 entry = new Entry(identity, Release, QueueReconcile);
                 entry.SetMonitor(_createMonitor(identity.StartsWith("selector:", StringComparison.OrdinalIgnoreCase)
-                    ? selector : identity, identity, entry.Publish, entry.PublishLevel));
+                    ? selector : identity, identity, entry.Publish, entry.PublishMeasurement));
                 _entries.Add(identity, entry);
             }
 
@@ -95,7 +95,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
             else
             {
                 var replacement = new Entry(resolved, Release, QueueReconcile);
-                replacement.SetMonitor(_createMonitor(resolved, resolved, replacement.Publish, replacement.PublishLevel));
+                replacement.SetMonitor(_createMonitor(resolved, resolved, replacement.Publish, replacement.PublishMeasurement));
                 pair.Value.TransferTo(replacement);
                 _entries.Remove(pair.Key);
                 _entries.Add(resolved, replacement);
@@ -123,7 +123,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
                 if (!_entries.TryGetValue(resolved, out var target))
                 {
                     target = new Entry(resolved, Release, QueueReconcile);
-                    target.SetMonitor(_createMonitor(resolved, resolved, target.Publish, target.PublishLevel));
+                    target.SetMonitor(_createMonitor(resolved, resolved, target.Publish, target.PublishMeasurement));
                     _entries.Add(resolved, target);
                 }
                 if (pair.Value.MoveTo(target, selector))
@@ -233,12 +233,12 @@ internal sealed class MicrophoneMonitorPool : IDisposable
             else if (_missing || subscribers.Any(item => item.Selector.Length == 0)) reconcile(false);
         }
 
-        public void PublishLevel(double? level)
+        public void PublishMeasurement(double? level, bool? noSignal)
         {
             Subscriber[] subscribers;
             lock (_gate) subscribers = _subscribers.ToArray();
             foreach (var subscriber in subscribers)
-                if (ReferenceEquals(subscriber.Owner, this)) subscriber.Share?.Publish(level);
+                if (ReferenceEquals(subscriber.Owner, this)) subscriber.Share?.Publish(level, noSignal);
         }
 
         public bool Remove(Subscriber subscriber)

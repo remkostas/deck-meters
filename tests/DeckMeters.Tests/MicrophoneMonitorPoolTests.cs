@@ -66,12 +66,14 @@ public class MicrophoneMonitorPoolTests
         using var background = pool.Watch("background", _ => { }, shared, background: true);
         using var tile = pool.Watch("tile", _ => { }, shared);
 
-        created.Single(monitor => monitor.Identity == "background").PublishLevel(-35);
-        created.Single(monitor => monitor.Identity == "tile").PublishLevel(-8);
+        created.Single(monitor => monitor.Identity == "background").PublishMeasurement(-35, true);
+        created.Single(monitor => monitor.Identity == "tile").PublishMeasurement(-8, false);
         Assert.Equal<double?>(-35, shared.Value);
+        Assert.True(shared.NoSignal);
 
-        created.Single(monitor => monitor.Identity == "background").PublishLevel(null);
+        created.Single(monitor => monitor.Identity == "background").PublishMeasurement(null, null);
         Assert.Null(shared.Value);
+        Assert.Null(shared.NoSignal);
     }
 
     [Fact]
@@ -252,7 +254,7 @@ public class MicrophoneMonitorPoolTests
                 return new FakeCapture(read);
             },
             _ => { },
-            _ => { },
+            (_, _) => { },
             NullLogger.Instance,
             TimeSpan.FromMilliseconds(5),
             TimeSpan.FromMilliseconds(10));
@@ -282,15 +284,20 @@ public class MicrophoneMonitorPoolTests
         var existing = pool.Watch("USB", second.Add, levels);
         created[1].PublishLevel(-9);
         Assert.Null(levels.Value);
+        created[0].PublishMeasurement(-200, true);
+        Assert.True(levels.NoSignal);
+        created[0].PublishMeasurement(null, null); // The selected microphone disconnects.
+        Assert.Null(levels.NoSignal);
         connected = true;
         created[0].Publish(new MeterReading(MeterStatus.Sound));
         Assert.True(SpinWait.SpinUntil(() => created[0].Disposed, TimeSpan.FromSeconds(2)),
             "Reconnect left the fallback capture open until another Watch");
         created[1].Publish(new MeterReading(MeterStatus.Sound));
-        created[1].PublishLevel(-19);
+        created[1].PublishMeasurement(-19, false);
         Assert.Equal(2, first.Count); // One recovery reading and one from the shared endpoint.
         Assert.Single(second);
         Assert.Equal<double?>(-19, levels.Value);
+        Assert.False(levels.NoSignal);
         created[0].PublishLevel(-1); // Retired stream cannot override the merged level.
         Assert.Equal<double?>(-19, levels.Value);
         Assert.Single(created, monitor => !monitor.Disposed);
@@ -414,13 +421,14 @@ public class MicrophoneMonitorPoolTests
     private sealed class FakeMonitor(
         string identity,
         Action<MeterReading> publish,
-        Action<double?> publishLevel) : IDisposable
+        Action<double?, bool?> publishMeasurement) : IDisposable
     {
         public string Identity { get; } = identity;
         public bool Disposed { get => _disposed; private set => _disposed = value; }
         private volatile bool _disposed;
         public void Publish(MeterReading reading) => publish(reading);
-        public void PublishLevel(double? level) => publishLevel(level);
+        public void PublishLevel(double? level) => publishMeasurement(level, null);
+        public void PublishMeasurement(double? level, bool? noSignal) => publishMeasurement(level, noSignal);
         public void Dispose() => Disposed = true;
     }
 

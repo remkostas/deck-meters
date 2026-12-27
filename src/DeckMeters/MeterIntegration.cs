@@ -89,6 +89,14 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
         Unit = "dB",
     };
 
+    private static readonly VariableDefinition MicrophoneNoSignal = VariableDefinition.Eager(
+        "deck_meters_microphone_no_signal", VariableType.Boolean, refreshInterval: TimeSpan.FromMilliseconds(50)) with
+    {
+        DisplayName = LocalizedText.FromLiteral("Microphone has no signal"),
+        Description = LocalizedText.FromLiteral(
+            "True after the selected microphone has had no raw signal for two continuous seconds. Unavailable when it is not measured."),
+    };
+
     private static readonly VariableDefinition Bitrate = Health(
         "deck_meters_streamlabs_bitrate_kbps", 0, "Streamlabs bitrate",
         "Bitrate of the stream in Streamlabs Desktop, 0 while not streaming.", "kbps");
@@ -123,7 +131,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     public IReadOnlyList<IActionDefinition> Actions { get; } = [];
 
     public IReadOnlyList<VariableDefinition> Variables { get; } =
-        [MicrophoneLevel, Bitrate, DroppedFrames, DroppedPercent];
+        [MicrophoneLevel, MicrophoneNoSignal, Bitrate, DroppedFrames, DroppedPercent];
 
     public IReadOnlyList<UiSurfaceDeclaration> Surfaces { get; } =
     [
@@ -212,6 +220,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     public ValueTask<VariableReading> ReadAsync(string localId, CancellationToken cancellationToken = default)
     {
         object? value = localId == MicrophoneLevel.ResolvedId ? _microphoneLevel.Value
+            : localId == MicrophoneNoSignal.ResolvedId ? _microphoneLevel.NoSignal
             : localId == Bitrate.ResolvedId ? _streamlabs.Latest()?.Bitrate
             : localId == DroppedFrames.ResolvedId ? _streamlabs.Latest()?.DroppedFrames
             : localId == DroppedPercent.ResolvedId ? _streamlabs.Latest()?.DroppedPercent

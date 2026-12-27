@@ -21,6 +21,27 @@ public class RecentLevelTests
     }
 
     [Fact]
+    public void No_signal_starts_at_measurement_start_and_turns_on_at_exactly_two_seconds()
+    {
+        var detector = new NoSignalDetector(TimeSpan.Zero);
+
+        Assert.False(detector.Next(0, At(1.999)));
+        Assert.True(detector.Next(0, At(2)));
+    }
+
+    [Fact]
+    public void Any_raw_signal_turns_no_signal_off_and_restarts_the_continuous_timer()
+    {
+        var detector = new NoSignalDetector(TimeSpan.Zero);
+        Assert.True(detector.Next(0, At(2)));
+
+        Assert.False(detector.Next(float.Epsilon, At(2.1)));
+        Assert.False(detector.Next(0, At(2.11)));
+        Assert.False(detector.Next(0, At(4.109)));
+        Assert.True(detector.Next(0, At(4.11)));
+    }
+
+    [Fact]
     public void Sound_counts_at_once()
     {
         var level = new RecentLevel();

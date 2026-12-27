@@ -19,7 +19,7 @@ internal sealed class MicrophoneMonitor : IDisposable
 
     private readonly Func<IMicrophoneCapture> _open;
     private readonly Action<MeterReading> _publish;
-    private readonly Action<double?> _publishLevel;
+    private readonly Action<double?, bool?> _publishMeasurement;
     private readonly ILogger _logger;
     private readonly TimeSpan _interval;
     private readonly TimeSpan _retryDelay;
@@ -28,21 +28,21 @@ internal sealed class MicrophoneMonitor : IDisposable
     private int _disposed;
 
     [SupportedOSPlatform("windows")]
-    public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?> publishLevel, ILogger logger)
-        : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishLevel, logger, Interval, RetryDelay)
+    public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?, bool?> publishMeasurement, ILogger logger)
+        : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishMeasurement, logger, Interval, RetryDelay)
     {
     }
 
     internal MicrophoneMonitor(
         Func<IMicrophoneCapture> open,
         Action<MeterReading> publish,
-        Action<double?> publishLevel,
+        Action<double?, bool?> publishMeasurement,
         ILogger logger,
         TimeSpan interval,
         TimeSpan retryDelay)
     {
-        (_open, _publish, _publishLevel, _logger, _interval, _retryDelay)
-            = (open, publish, publishLevel, logger, interval, retryDelay);
+        (_open, _publish, _publishMeasurement, _logger, _interval, _retryDelay)
+            = (open, publish, publishMeasurement, logger, interval, retryDelay);
         _thread = new Thread(Run) { IsBackground = true, Name = "Microphone level" };
         _thread.Start();
     }
@@ -67,11 +67,13 @@ internal sealed class MicrophoneMonitor : IDisposable
                 var meter = new LevelMeter();
                 var recent = new RecentLevel();
                 var clock = Stopwatch.StartNew();
+                var noSignal = new NoSignalDetector(TimeSpan.Zero);
                 while (!_stop.Wait(_interval))
                 {
                     var (peak, muted) = microphone.Read();
-                    _publish(meter.Next(peak, muted, clock.Elapsed));
-                    _publishLevel(recent.Next(peak, clock.Elapsed));
+                    var now = clock.Elapsed;
+                    _publish(meter.Next(peak, muted, now));
+                    _publishMeasurement(recent.Next(peak, now), noSignal.Next(peak, now));
                 }
             }
             catch (Exception exception) when (exception is COMException or InvalidOperationException
@@ -83,7 +85,7 @@ internal sealed class MicrophoneMonitor : IDisposable
                     _logger.LogWarning("Microphone level not available: {Reason}", exception.Message);
                 }
                 _publish(new MeterReading(MeterStatus.NoDevice));
-                _publishLevel(null);
+                _publishMeasurement(null, null);
                 _stop.Wait(_retryDelay);
             }
         }

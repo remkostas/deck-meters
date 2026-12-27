@@ -18,6 +18,15 @@ public class MeterIntegrationTests
     }
 
     [Fact]
+    public async Task No_signal_variable_is_boolean_and_unavailable_without_a_measured_source()
+    {
+        var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
+        var definition = Assert.Single(integration.Variables, item => item.Name == "deck_meters_microphone_no_signal");
+        Assert.Equal(MacroDeck.Sdk.Variables.VariableType.Boolean, definition.Type);
+        Assert.Null((await integration.ReadAsync(definition.ResolvedId!)).Value);
+    }
+
+    [Fact]
     public async Task Same_instance_restart_recreates_voice_meeter_and_streamlabs_monitors()
     {
         var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
