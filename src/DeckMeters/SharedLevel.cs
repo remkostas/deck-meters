@@ -1,47 +1,54 @@
 namespace DeckMeters;
 
-/// <summary>
-/// Decides which tile fills the microphone level variable when several do: the one that has been on screen
-/// longest. When it closes, the next one takes over.
-/// </summary>
+/// <summary>Background reading takes priority; otherwise the oldest sharing tile supplies the variable.</summary>
 internal sealed class SharedLevel
 {
     private readonly Lock _gate = new();
     private readonly List<Share> _shares = [];
+    private Share? _background;
 
-    /// <summary>In dB, or null while no tile shares a level or the chosen microphone is not measured.</summary>
+    /// <summary>In dB, or null while the selected source is not measured.</summary>
     public double? Value
     {
         get
         {
             lock (_gate)
             {
-                return _shares.Count > 0 ? _shares[0].Level : null;
+                return _background is not null ? _background.Level : _shares.FirstOrDefault()?.Level;
             }
         }
     }
 
-    /// <returns>Dispose it when the tile closes.</returns>
-    public Share Open()
+    public Share Open(bool background = false)
     {
-        var share = new Share(this);
+        var share = new Share(this, background);
         lock (_gate)
         {
-            _shares.Add(share);
+            if (background) _background = share;
+            else _shares.Add(share);
         }
-
         return share;
     }
 
-    internal sealed class Share(SharedLevel owner) : IDisposable
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            _background = null;
+            _shares.Clear();
+        }
+    }
+
+    internal sealed class Share(SharedLevel owner, bool background) : IDisposable
     {
         internal double? Level { get; private set; }
+        private bool _disposed;
 
         public void Publish(double? level)
         {
             lock (owner._gate)
             {
-                Level = level;
+                if (!_disposed) Level = level;
             }
         }
 
@@ -49,7 +56,17 @@ internal sealed class SharedLevel
         {
             lock (owner._gate)
             {
-                owner._shares.Remove(this);
+                if (_disposed) return;
+                _disposed = true;
+                Level = null;
+                if (background)
+                {
+                    if (ReferenceEquals(owner._background, this)) owner._background = null;
+                }
+                else
+                {
+                    owner._shares.Remove(this);
+                }
             }
         }
     }

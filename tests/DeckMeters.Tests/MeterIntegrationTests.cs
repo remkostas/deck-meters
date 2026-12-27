@@ -7,6 +7,17 @@ namespace DeckMeters.Tests;
 public class MeterIntegrationTests
 {
     [Fact]
+    public async Task Background_microphone_is_optional_and_off_by_default()
+    {
+        var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
+        Assert.False(integration.RequiresConfiguration);
+        Assert.False(integration.AllowsMultipleConfigurations);
+
+        var step = (await integration.CreateConfigFlow().StartAsync(null!, default)).NextStep!;
+        Assert.Equal("off", step.Fields.Single(field => field.Name == "enabled").DefaultValue);
+    }
+
+    [Fact]
     public void Every_tile_has_a_schema_that_describes_its_default_data()
     {
         var types = new MeterIntegration(NullLogger<MeterIntegration>.Instance).GetWidgetTypes();
