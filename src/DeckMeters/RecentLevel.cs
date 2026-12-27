@@ -28,3 +28,21 @@ public sealed class RecentLevel
         return loudest > 0 ? Math.Round(Math.Max(20 * Math.Log10(loudest), NoSignalDb), 1) : NoSignalDb;
     }
 }
+
+/// <summary>Detects uninterrupted exact-zero peaks from capture start; any positive peak clears immediately.</summary>
+internal sealed class NoSignalDetector
+{
+    private static readonly TimeSpan RequiredSilence = TimeSpan.FromSeconds(2);
+    private TimeSpan _silentSince;
+
+    public bool Next(float peak, TimeSpan now)
+    {
+        if (peak != 0)
+        {
+            _silentSince = now;
+            return false;
+        }
+
+        return now - _silentSince >= RequiredSilence;
+    }
+}

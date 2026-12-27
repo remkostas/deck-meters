@@ -19,6 +19,18 @@ internal sealed class SharedLevel
         }
     }
 
+    /// <summary>True only when the selected, measured microphone has had zero signal for two seconds.</summary>
+    public bool? NoSignal
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _background is not null ? _background.NoSignal : _shares.FirstOrDefault()?.NoSignal;
+            }
+        }
+    }
+
     public Share Open(bool background = false)
     {
         var share = new Share(this, background);
@@ -42,6 +54,7 @@ internal sealed class SharedLevel
     internal sealed class Share(SharedLevel owner, bool background) : IDisposable
     {
         internal double? Level { get; private set; }
+        internal bool? NoSignal { get; private set; }
         private bool _disposed;
 
         public void Publish(double? level)
@@ -52,6 +65,24 @@ internal sealed class SharedLevel
             }
         }
 
+        public void PublishNoSignal(bool? noSignal)
+        {
+            lock (owner._gate)
+            {
+                if (!_disposed) NoSignal = noSignal;
+            }
+        }
+
+        public void Clear()
+        {
+            lock (owner._gate)
+            {
+                if (_disposed) return;
+                Level = null;
+                NoSignal = null;
+            }
+        }
+
         public void Dispose()
         {
             lock (owner._gate)
@@ -59,6 +90,7 @@ internal sealed class SharedLevel
                 if (_disposed) return;
                 _disposed = true;
                 Level = null;
+                NoSignal = null;
                 if (background)
                 {
                     if (ReferenceEquals(owner._background, this)) owner._background = null;

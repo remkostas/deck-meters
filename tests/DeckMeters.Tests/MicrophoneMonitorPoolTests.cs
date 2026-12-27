@@ -11,9 +11,9 @@ public class MicrophoneMonitorPoolTests
         var created = new List<FakeMonitor>();
         var pool = new MicrophoneMonitorPool(
             selector => selector is "" or "USB Audio" ? "endpoint:usb" : selector,
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -56,9 +56,9 @@ public class MicrophoneMonitorPoolTests
         var created = new List<FakeMonitor>();
         var pool = new MicrophoneMonitorPool(
             selector => selector,
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -67,11 +67,16 @@ public class MicrophoneMonitorPoolTests
         using var tile = pool.Watch("tile", _ => { }, shared);
 
         created.Single(monitor => monitor.Identity == "background").PublishLevel(-35);
+        created.Single(monitor => monitor.Identity == "background").PublishNoSignal(false);
         created.Single(monitor => monitor.Identity == "tile").PublishLevel(-8);
+        created.Single(monitor => monitor.Identity == "tile").PublishNoSignal(true);
         Assert.Equal<double?>(-35, shared.Value);
+        Assert.False(shared.NoSignal);
 
         created.Single(monitor => monitor.Identity == "background").PublishLevel(null);
+        created.Single(monitor => monitor.Identity == "background").PublishNoSignal(null);
         Assert.Null(shared.Value);
+        Assert.Null(shared.NoSignal);
     }
 
     [Fact]
@@ -80,14 +85,19 @@ public class MicrophoneMonitorPoolTests
         var levels = new SharedLevel();
         var tile = levels.Open();
         tile.Publish(-24);
+        tile.PublishNoSignal(true);
         var background = levels.Open(background: true);
         background.Publish(-11);
+        background.PublishNoSignal(false);
         Assert.Equal<double?>(-11, levels.Value);
+        Assert.False(levels.NoSignal);
 
         background.Dispose();
         Assert.Equal<double?>(-24, levels.Value);
+        Assert.True(levels.NoSignal);
         levels.Reset();
         Assert.Null(levels.Value);
+        Assert.Null(levels.NoSignal);
         tile.Dispose();
     }
 
@@ -98,9 +108,9 @@ public class MicrophoneMonitorPoolTests
         var created = new List<FakeMonitor>();
         using var pool = new MicrophoneMonitorPool(
             selector => connected ? "endpoint:usb" : throw new InvalidOperationException("unplugged"),
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -127,9 +137,9 @@ public class MicrophoneMonitorPoolTests
             selector => selector == "background" && !connected
                 ? throw new InvalidOperationException("unplugged")
                 : selector == "different" ? "endpoint:other" : "endpoint:usb",
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -150,12 +160,16 @@ public class MicrophoneMonitorPoolTests
         var endpoint = created[1];
         endpoint.Publish(new MeterReading(MeterStatus.Sound));
         endpoint.PublishLevel(-19);
+        endpoint.PublishNoSignal(false);
         created[2].PublishLevel(-2);
         Assert.Single(backgroundReadings);
         Assert.Single(tileReadings);
         Assert.Equal<double?>(-19, levels.Value);
+        Assert.False(levels.NoSignal);
         created[0].PublishLevel(-1); // A late callback from the retired monitor must not win.
+        created[0].PublishNoSignal(true);
         Assert.Equal<double?>(-19, levels.Value);
+        Assert.False(levels.NoSignal);
 
         background.Dispose();
         Assert.False(endpoint.Disposed);
@@ -177,9 +191,9 @@ public class MicrophoneMonitorPoolTests
         using var pool = new MicrophoneMonitorPool(
             selector => selector == "background" && !connected
                 ? throw new InvalidOperationException("unplugged") : "endpoint:usb",
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -253,6 +267,7 @@ public class MicrophoneMonitorPoolTests
             },
             _ => { },
             _ => { },
+            _ => { },
             NullLogger.Instance,
             TimeSpan.FromMilliseconds(5),
             TimeSpan.FromMilliseconds(10));
@@ -269,9 +284,9 @@ public class MicrophoneMonitorPoolTests
         using var pool = new MicrophoneMonitorPool(
             selector => selector == "fallback" && !connected
                 ? throw new InvalidOperationException("unplugged") : "endpoint:usb",
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add(monitor);
                 return monitor;
             });
@@ -302,15 +317,146 @@ public class MicrophoneMonitorPoolTests
     }
 
     [Fact]
+    public void Disconnect_makes_no_signal_unavailable_before_followup_callbacks()
+    {
+        var created = new List<FakeMonitor>();
+        using var pool = NewPool(created);
+        var shared = new SharedLevel();
+        using var tile = pool.Watch("USB Audio", _ => { }, shared);
+        created[0].PublishLevel(RecentLevel.NoSignalDb);
+        created[0].PublishNoSignal(true);
+        Assert.True(shared.NoSignal);
+
+        created[0].Publish(new MeterReading(MeterStatus.NoDevice));
+        Assert.Null(shared.NoSignal);
+        Assert.Null(shared.Value);
+    }
+
+    [Fact]
+    public void Default_switch_to_watched_sounding_endpoint_does_not_keep_old_silence()
+    {
+        var currentDefault = "endpoint:silent";
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector == "" ? Volatile.Read(ref currentDefault) : "endpoint:sounding",
+            (_, identity, publish, publishLevel, publishNoSignal) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
+                created.Add(monitor);
+                return monitor;
+            });
+        var shared = new SharedLevel();
+        using var background = pool.Watch("", _ => { }, shared, background: true);
+        using var namedTile = pool.Watch("Sounding mic", _ => { }, shared);
+        var silent = created[0];
+        var sounding = created[1];
+        sounding.PublishLevel(-9);
+        sounding.PublishNoSignal(false);
+        silent.PublishLevel(RecentLevel.NoSignalDb);
+        silent.PublishNoSignal(true);
+        Assert.True(shared.NoSignal);
+
+        Volatile.Write(ref currentDefault, "endpoint:sounding");
+        silent.Publish(new MeterReading(MeterStatus.Sound));
+        Assert.True(SpinWait.SpinUntil(() => silent.Disposed, TimeSpan.FromSeconds(3)),
+            "Default subscriber did not transfer to the already watched endpoint");
+        Assert.NotEqual(true, shared.NoSignal); // No new sample from the sounding endpoint yet.
+        Assert.Null(shared.Value); // The numeric value must not describe the old microphone either.
+        sounding.PublishLevel(-9);
+        sounding.PublishNoSignal(false);
+        Assert.Equal<double?>(-9, shared.Value);
+        Assert.False(shared.NoSignal);
+    }
+
+    [Theory]
+    [InlineData(true)] // The choice turns out to mean a microphone that is already watched.
+    [InlineData(false)] // A new capture replaces the fallback.
+    public void Resolved_fallback_does_not_keep_old_silence(bool alreadyWatched)
+    {
+        var connected = false;
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector != "fallback" ? "endpoint:" + selector
+                : connected ? "endpoint:sounding" : throw new InvalidOperationException("unplugged"),
+            (_, identity, publish, publishLevel, publishNoSignal) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
+                created.Add(monitor);
+                return monitor;
+            });
+        var shared = new SharedLevel();
+        using var background = pool.Watch("fallback", _ => { }, shared, background: true);
+        using var sounding = alreadyWatched ? pool.Watch("sounding", _ => { }, shared) : null;
+        created[0].PublishLevel(RecentLevel.NoSignalDb);
+        created[0].PublishNoSignal(true);
+        if (alreadyWatched) created[1].PublishNoSignal(false);
+        Assert.True(shared.NoSignal);
+
+        connected = true;
+        using var other = pool.Watch("other", _ => { }); // Reconciles the fallback before it returns.
+
+        Assert.True(created[0].Disposed);
+        Assert.NotEqual(true, shared.NoSignal); // No new sample from the new source yet.
+        Assert.Null(shared.Value);
+        var active = Assert.Single(created, monitor => monitor.Identity == "endpoint:sounding");
+        active.PublishLevel(-19);
+        active.PublishNoSignal(false);
+        Assert.Equal<double?>(-19, shared.Value);
+        Assert.False(shared.NoSignal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Sample_is_written_under_the_gate_that_a_move_takes(bool level)
+    {
+        var created = new List<FakeMonitor>();
+        using var pool = NewPool(created);
+        var shared = new SharedLevel();
+        using var tile = pool.Watch("USB Audio", _ => { }, shared);
+        const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance;
+        var shareGate = (Lock)typeof(SharedLevel).GetField("_gate", Private)!.GetValue(shared)!;
+        var entries = (System.Collections.IDictionary)typeof(MicrophoneMonitorPool)
+            .GetField("_entries", Private)!.GetValue(pool)!;
+        var entry = entries["USB Audio"]!;
+        var entryGate = entry.GetType().GetField("_gate", Private)!.GetValue(entry)!;
+        var capture = new Thread(() =>
+        {
+            if (level) created[0].PublishLevel(-9);
+            else created[0].PublishNoSignal(true);
+        });
+
+        // Stop the sample just before it reaches the share. A move must not be able to slip in here.
+        var free = true;
+        var hold = shareGate.EnterScope();
+        try
+        {
+            capture.Start();
+            Assert.True(SpinWait.SpinUntil(() => (capture.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TimeSpan.FromSeconds(2)), "The sample did not reach the share");
+            free = Monitor.TryEnter(entryGate);
+            if (free) Monitor.Exit(entryGate);
+        }
+        finally
+        {
+            hold.Dispose();
+            Assert.True(capture.Join(TimeSpan.FromSeconds(2)));
+        }
+
+        Assert.False(free);
+    }
+
+    [Fact]
     public void Default_switch_does_not_make_old_named_tile_share_new_default_capture()
     {
         var currentDefault = "endpoint:old";
         var created = new List<(string Selector, FakeMonitor Monitor)>();
         using var pool = new MicrophoneMonitorPool(
             selector => selector == "" ? currentDefault : "endpoint:old",
-            (selector, identity, publish, publishLevel) =>
+            (selector, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Add((selector, monitor));
                 return monitor;
             });
@@ -353,9 +499,9 @@ public class MicrophoneMonitorPoolTests
         var created = new System.Collections.Concurrent.ConcurrentQueue<FakeMonitor>();
         using var pool = new MicrophoneMonitorPool(
             _ => Volatile.Read(ref endpoint) ?? throw new InvalidOperationException("unplugged"),
-            (_, identity, publish, publishLevel) =>
+            (_, identity, publish, publishLevel, publishNoSignal) =>
             {
-                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
                 created.Enqueue(monitor);
                 return monitor;
             });
@@ -389,9 +535,9 @@ public class MicrophoneMonitorPoolTests
     {
         var endpoint = "endpoint:one";
         var created = new List<FakeMonitor>();
-        using var pool = new MicrophoneMonitorPool(_ => Volatile.Read(ref endpoint), (_, identity, publish, publishLevel) =>
+        using var pool = new MicrophoneMonitorPool(_ => Volatile.Read(ref endpoint), (_, identity, publish, publishLevel, publishNoSignal) =>
         {
-            var monitor = new FakeMonitor(identity, publish, publishLevel);
+            var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
             lock (created) created.Add(monitor);
             return monitor;
         });
@@ -404,9 +550,9 @@ public class MicrophoneMonitorPoolTests
     }
 
     private static MicrophoneMonitorPool NewPool(List<FakeMonitor> created)
-        => new(selector => selector, (_, identity, publish, publishLevel) =>
+        => new(selector => selector, (_, identity, publish, publishLevel, publishNoSignal) =>
         {
-            var monitor = new FakeMonitor(identity, publish, publishLevel);
+            var monitor = new FakeMonitor(identity, publish, publishLevel, publishNoSignal);
             created.Add(monitor);
             return monitor;
         });
@@ -414,13 +560,15 @@ public class MicrophoneMonitorPoolTests
     private sealed class FakeMonitor(
         string identity,
         Action<MeterReading> publish,
-        Action<double?> publishLevel) : IDisposable
+        Action<double?> publishLevel,
+        Action<bool?> publishNoSignal) : IDisposable
     {
         public string Identity { get; } = identity;
         public bool Disposed { get => _disposed; private set => _disposed = value; }
         private volatile bool _disposed;
         public void Publish(MeterReading reading) => publish(reading);
         public void PublishLevel(double? level) => publishLevel(level);
+        public void PublishNoSignal(bool? value) => publishNoSignal(value);
         public void Dispose() => Disposed = true;
     }
 

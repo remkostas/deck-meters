@@ -3,7 +3,7 @@
   "manifestVersion": 1,
   "id": "com.remkostas.deck-meters",
   "name": "Deck Meters",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Shows the live level of a microphone or a VoiceMeeter strip as a moving bar, and offers the bitrate and dropped frames of Streamlabs Desktop as variables. Measures loudness only; never records, stores or sends audio.",
   "icon": "Assets/icon.svg",
   "license": "Apache-2.0",

@@ -13,11 +13,15 @@ public class SharedLevelTests
         var first = shared.Open();
         var second = shared.Open();
         first.Publish(-20);
+        first.PublishNoSignal(false);
         second.Publish(-200);
+        second.PublishNoSignal(true);
         Assert.Equal(-20, shared.Value);
+        Assert.False(shared.NoSignal);
 
         first.Dispose();
         Assert.Equal(-200, shared.Value);
+        Assert.True(shared.NoSignal);
 
         first.Publish(-5); // a late value of a closed tile
         Assert.Equal(-200, shared.Value);
