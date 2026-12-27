@@ -18,6 +18,43 @@ public class MeterIntegrationTests
     }
 
     [Fact]
+    public async Task Same_instance_restart_recreates_voice_meeter_and_streamlabs_monitors()
+    {
+        var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
+        var voice = typeof(MeterIntegration).GetField("_voiceMeeter", System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic)!;
+        var stream = typeof(MeterIntegration).GetField("_streamlabs", System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic)!;
+        var originalVoice = voice.GetValue(integration);
+        var originalStream = stream.GetValue(integration);
+        await integration.ShutdownAsync();
+        var context = System.Reflection.DispatchProxy.Create<MacroDeck.Sdk.IIntegrationContext, EmptyContext>();
+        await integration.InitializeAsync(context);
+        Assert.NotSame(originalVoice, voice.GetValue(integration));
+        Assert.NotSame(originalStream, stream.GetValue(integration));
+        Assert.False(Stopped(voice.GetValue(integration)!));
+        Assert.False(Stopped(stream.GetValue(integration)!));
+        await integration.ShutdownAsync();
+
+        static bool Stopped(object monitor)
+            => ((CancellationTokenSource)monitor.GetType().GetField("_stop",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .GetValue(monitor)!).IsCancellationRequested;
+    }
+
+    public class EmptyContext : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => System.Reflection.DispatchProxy.Create<MacroDeck.Sdk.ConfigFlow.IIntegrationConfig, EmptyConfig>();
+    }
+
+    public class EmptyConfig : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => Task.FromResult<IReadOnlyList<MacroDeck.Sdk.ConfigFlow.ConfigEntrySnapshot>>([]);
+    }
+
+    [Fact]
     public void Every_tile_has_a_schema_that_describes_its_default_data()
     {
         var types = new MeterIntegration(NullLogger<MeterIntegration>.Instance).GetWidgetTypes();

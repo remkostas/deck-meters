@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using DeckMeters.Settings;
 using DeckMeters.Streamlabs;
@@ -100,14 +101,15 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
         "deck_meters_streamlabs_dropped_percent", 1, "Streamlabs dropped frames in percent",
         "Share of all frames of this stream that never reached the platform.", "%");
 
-    private readonly StreamlabsMonitor _streamlabs = new(logger);
+    private StreamlabsMonitor _streamlabs = new(logger);
 
-    private readonly VoiceMeeterMonitor _voiceMeeter = new(
+    private VoiceMeeterMonitor _voiceMeeter = new(
         () => OperatingSystem.IsWindows()
             ? new WindowsVoiceMeeterRemote()
             : throw new PlatformNotSupportedException("VoiceMeeter only exists for Windows."),
         logger);
 
+    private bool _monitorsDisposed;
     private readonly SharedLevel _microphoneLevel = new();
     private MicrophoneMonitorPool? _microphonePool;
     private IDisposable? _backgroundSubscription;
@@ -141,6 +143,15 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
 
     public async Task InitializeAsync(IIntegrationContext context)
     {
+        if (_monitorsDisposed)
+        {
+            _voiceMeeter = new VoiceMeeterMonitor(
+                () => OperatingSystem.IsWindows()
+                    ? new WindowsVoiceMeeterRemote()
+                    : throw new PlatformNotSupportedException("VoiceMeeter only exists for Windows."), logger);
+            _streamlabs = new StreamlabsMonitor(logger);
+            _monitorsDisposed = false;
+        }
         ResetMicrophoneResources();
         _backgroundEnabled = false;
         _backgroundDevice = string.Empty;
@@ -153,11 +164,17 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
         }
 
         if (!OperatingSystem.IsWindows()) return;
+        StartMicrophoneMonitoring();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void StartMicrophoneMonitoring()
+    {
         _microphonePool = new MicrophoneMonitorPool(
             WindowsMicrophone.ResolveDeviceId,
-            (selector, _, publish, publishLevel) => OperatingSystem.IsWindows()
-                ? new MicrophoneMonitor(selector, false, publish, publishLevel, logger)
-                : throw new PlatformNotSupportedException("Microphone capture requires Windows."));
+            (selector, identity, publish, publishLevel) =>
+                new MicrophoneMonitor(selector, !identity.StartsWith("selector:", StringComparison.OrdinalIgnoreCase),
+                    publish, publishLevel, logger));
         if (_backgroundEnabled)
         {
             _backgroundSubscription = _microphonePool.Watch(
@@ -168,8 +185,12 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     public Task ShutdownAsync()
     {
         ResetMicrophoneResources();
-        _voiceMeeter.Dispose();
-        _streamlabs.Dispose();
+        if (!_monitorsDisposed)
+        {
+            _voiceMeeter.Dispose();
+            _streamlabs.Dispose();
+            _monitorsDisposed = true;
+        }
         return Task.CompletedTask;
     }
 

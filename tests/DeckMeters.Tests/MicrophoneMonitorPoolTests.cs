@@ -92,6 +92,154 @@ public class MicrophoneMonitorPoolTests
     }
 
     [Fact]
+    public void Unavailable_selector_rejoins_resolved_endpoint_after_replug()
+    {
+        var connected = false;
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => connected ? "endpoint:usb" : throw new InvalidOperationException("unplugged"),
+            (_, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Add(monitor);
+                return monitor;
+            });
+        var first = new List<MeterReading>();
+        var second = new List<MeterReading>();
+        using var background = pool.Watch("USB Audio", first.Add);
+        connected = true;
+        using var tile = pool.Watch("", second.Add);
+
+        Assert.True(created[0].Disposed);
+        var active = Assert.Single(created, monitor => !monitor.Disposed);
+        Assert.Equal("endpoint:usb", active.Identity);
+        active.Publish(new MeterReading(MeterStatus.Sound));
+        Assert.Single(first);
+        Assert.Single(second);
+    }
+
+    [Fact]
+    public void Resolved_fallback_merges_with_an_existing_endpoint_without_losing_subscribers()
+    {
+        var connected = false;
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector == "background" && !connected
+                ? throw new InvalidOperationException("unplugged")
+                : selector == "different" ? "endpoint:other" : "endpoint:usb",
+            (_, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Add(monitor);
+                return monitor;
+            });
+        var levels = new SharedLevel();
+        var backgroundReadings = new List<MeterReading>();
+        var tileReadings = new List<MeterReading>();
+        var background = pool.Watch("background", backgroundReadings.Add, levels, background: true);
+        var tile = pool.Watch("USB Audio", tileReadings.Add, levels);
+        using var other = pool.Watch("different", _ => { }, levels);
+        Assert.Equal(3, created.Count);
+        created[1].PublishLevel(-9);
+        Assert.Null(levels.Value); // The unavailable background still has priority over the tile.
+        connected = true;
+
+        using var alias = pool.Watch("", _ => { });
+        Assert.True(created[0].Disposed);
+        Assert.Single(created, monitor => monitor.Identity == "endpoint:usb" && !monitor.Disposed);
+        var endpoint = created[1];
+        endpoint.Publish(new MeterReading(MeterStatus.Sound));
+        endpoint.PublishLevel(-19);
+        created[2].PublishLevel(-2);
+        Assert.Single(backgroundReadings);
+        Assert.Single(tileReadings);
+        Assert.Equal<double?>(-19, levels.Value);
+        created[0].PublishLevel(-1); // A late callback from the retired monitor must not win.
+        Assert.Equal<double?>(-19, levels.Value);
+
+        background.Dispose();
+        Assert.False(endpoint.Disposed);
+        Assert.Equal<double?>(-19, levels.Value);
+        tile.Dispose();
+        Assert.False(endpoint.Disposed);
+        alias.Dispose();
+        Assert.True(endpoint.Disposed);
+        Assert.Equal<double?>(-2, levels.Value);
+        other.Dispose();
+        Assert.Null(levels.Value);
+    }
+
+    [Fact]
+    public void Concurrent_aliases_after_fallback_collision_share_one_live_endpoint()
+    {
+        var connected = false;
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector == "background" && !connected
+                ? throw new InvalidOperationException("unplugged") : "endpoint:usb",
+            (_, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Add(monitor);
+                return monitor;
+            });
+        var levels = new SharedLevel();
+        using var background = pool.Watch("background", _ => { }, levels, background: true);
+        using var tile = pool.Watch("USB Audio", _ => { });
+        connected = true;
+        var watchers = new IDisposable[12];
+        Parallel.For(0, watchers.Length, i => watchers[i] = pool.Watch("", _ => { }));
+        Assert.Single(created, monitor => !monitor.Disposed);
+        foreach (var watcher in watchers) watcher.Dispose();
+        Assert.False(created[1].Disposed);
+        created[1].PublishLevel(-15);
+        Assert.Equal<double?>(-15, levels.Value);
+        pool.Dispose();
+        Assert.True(created[1].Disposed);
+        Assert.Null(levels.Value);
+    }
+
+    [Fact]
+    public void Closing_last_subscriber_cannot_dispose_a_new_watch()
+    {
+        var created = new List<FakeMonitor>();
+        using var pool = NewPool(created);
+        var level = new SharedLevel();
+        var first = pool.Watch("USB Audio", _ => { }, level);
+        var gate = typeof(SharedLevel).GetField("_gate", System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance)!.GetValue(level)!;
+        var entries = (System.Collections.IDictionary)typeof(MicrophoneMonitorPool)
+            .GetField("_entries", System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance)!.GetValue(pool)!;
+        var entry = entries["USB Audio"]!;
+        var subscribers = (System.Collections.ICollection)entry.GetType()
+            .GetField("_subscribers", System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance)!.GetValue(entry)!;
+        Thread? closer = null;
+        IDisposable? next = null;
+        var hold = ((Lock)gate).EnterScope();
+        try
+        {
+            closer = new Thread(first.Dispose);
+            closer.Start();
+            Assert.True(SpinWait.SpinUntil(() => subscribers.Count == 0,
+                TimeSpan.FromSeconds(2)), "Close did not remove the last subscriber");
+            next = pool.Watch("USB Audio", _ => { });
+        }
+        finally
+        {
+            hold.Dispose();
+            Assert.True(closer is null || closer.Join(TimeSpan.FromSeconds(2)));
+        }
+
+        Assert.Equal(2, created.Count);
+        Assert.True(created[0].Disposed);
+        Assert.False(created[1].Disposed);
+        next!.Dispose();
+        Assert.True(created[1].Disposed);
+    }
+
+    [Fact]
     public void Monitor_retries_after_unplug_or_open_failure()
     {
         var attempts = 0;
@@ -111,6 +259,89 @@ public class MicrophoneMonitorPoolTests
 
         Assert.True(read.Wait(TimeSpan.FromSeconds(2)));
         Assert.True(attempts >= 2);
+    }
+
+    [Fact]
+    public void Reconnected_fallback_merges_without_a_new_watch()
+    {
+        var connected = false;
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector == "fallback" && !connected
+                ? throw new InvalidOperationException("unplugged") : "endpoint:usb",
+            (_, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Add(monitor);
+                return monitor;
+            });
+        var first = new List<MeterReading>();
+        var second = new List<MeterReading>();
+        var levels = new SharedLevel();
+        var fallback = pool.Watch("fallback", first.Add, levels, background: true);
+        var existing = pool.Watch("USB", second.Add, levels);
+        created[1].PublishLevel(-9);
+        Assert.Null(levels.Value);
+        connected = true;
+        created[0].Publish(new MeterReading(MeterStatus.Sound));
+        Assert.True(SpinWait.SpinUntil(() => created[0].Disposed, TimeSpan.FromSeconds(2)),
+            "Reconnect left the fallback capture open until another Watch");
+        created[1].Publish(new MeterReading(MeterStatus.Sound));
+        created[1].PublishLevel(-19);
+        Assert.Equal(2, first.Count); // One recovery reading and one from the shared endpoint.
+        Assert.Single(second);
+        Assert.Equal<double?>(-19, levels.Value);
+        created[0].PublishLevel(-1); // Retired stream cannot override the merged level.
+        Assert.Equal<double?>(-19, levels.Value);
+        Assert.Single(created, monitor => !monitor.Disposed);
+        fallback.Dispose();
+        Assert.False(created[1].Disposed);
+        existing.Dispose();
+        Assert.True(created[1].Disposed);
+        Assert.Null(levels.Value);
+    }
+
+    [Fact]
+    public void Default_switch_does_not_make_old_named_tile_share_new_default_capture()
+    {
+        var currentDefault = "endpoint:old";
+        var created = new List<(string Selector, FakeMonitor Monitor)>();
+        using var pool = new MicrophoneMonitorPool(
+            selector => selector == "" ? currentDefault : "endpoint:old",
+            (selector, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Add((selector, monitor));
+                return monitor;
+            });
+        var defaultReadings = new List<MeterReading>();
+        var oldReadings = new List<MeterReading>();
+        var levels = new SharedLevel();
+        using var defaultTile = pool.Watch("", defaultReadings.Add, levels, background: true);
+        using var oldTile = pool.Watch("Old mic", oldReadings.Add, levels);
+        Assert.Equal("endpoint:old", created[0].Selector); // Pin capture, not the mutable "" choice.
+        currentDefault = "endpoint:new";
+        created[0].Monitor.Publish(new MeterReading(MeterStatus.NoDevice));
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            if (created.Count != 2) return false;
+            created[1].Monitor.Publish(new MeterReading(MeterStatus.Sound));
+            return defaultReadings.Count > 1; // The new stream has the transferred default watcher.
+        }, TimeSpan.FromSeconds(3)));
+        Assert.Equal("endpoint:new", created[1].Selector);
+        oldReadings.Clear();
+        defaultReadings.Clear();
+        created[0].Monitor.Publish(new MeterReading(MeterStatus.Sound));
+        Assert.Single(oldReadings);
+        Assert.Empty(defaultReadings);
+        created[1].Monitor.Publish(new MeterReading(MeterStatus.Sound));
+        Assert.Single(defaultReadings);
+        Assert.Single(oldReadings);
+        created[1].Monitor.PublishLevel(-19);
+        created[0].Monitor.PublishLevel(-2);
+        Assert.Equal<double?>(-19, levels.Value);
+        Assert.False(created[0].Monitor.Disposed);
+        Assert.False(created[1].Monitor.Disposed);
     }
 
     private static MicrophoneMonitorPool NewPool(List<FakeMonitor> created)

@@ -12,7 +12,6 @@ internal interface IMicrophoneCapture : IDisposable
 }
 
 /// <summary>Reads one endpoint on its own thread and retries after a disconnect or capture failure.</summary>
-[SupportedOSPlatform("windows")]
 internal sealed class MicrophoneMonitor : IDisposable
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(50);
@@ -28,6 +27,7 @@ internal sealed class MicrophoneMonitor : IDisposable
     private readonly Thread _thread;
     private int _disposed;
 
+    [SupportedOSPlatform("windows")]
     public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?> publishLevel, ILogger logger)
         : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishLevel, logger, Interval, RetryDelay)
     {
