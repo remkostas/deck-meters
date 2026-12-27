@@ -28,12 +28,12 @@ In the plugin-wide settings, you can keep one selected microphone measured while
 | Variable | Value |
 | :--- | :--- |
 | `deck_meters_microphone_db` | Loudest level of the last two seconds in dB, -200 without any signal. Known while background measurement is on or a microphone tile with "Share this level" is on screen; without background measurement, the oldest sharing tile counts |
-| `deck_meters_microphone_no_signal` | Boolean on after two full seconds of exactly zero microphone peak; any nonzero peak turns it off immediately. Tracks the same source as `deck_meters_microphone_db`; unavailable when no source is measured or the selected microphone is disconnected |
+| `deck_meters_microphone_no_signal` | On after two full seconds without any signal, off again at the first sound. Follows the same microphone as `deck_meters_microphone_db`; without a value while no microphone is measured or the selected one is disconnected |
 | `deck_meters_streamlabs_bitrate_kbps` | Bitrate of the stream in Streamlabs Desktop |
 | `deck_meters_streamlabs_dropped_frames` | Dropped frames of the stream |
 | `deck_meters_streamlabs_dropped_percent` | The same, as a share of all frames |
 
-A microphone muted with its own button often still counts as open in Windows. Use `deck_meters_microphone_no_signal` for a muted-microphone button condition: it turns on only after two full seconds of exactly zero microphone peak, and turns off immediately on any nonzero peak (including quiet-room noise). Its reading is unavailable, rather than on, when no microphone source is being measured or the selected microphone is disconnected; check availability explicitly because an unavailable variable can count as below a numeric threshold. The dB variable remains useful for level display but is not a reliable silence detector because its recent-level window and -200 floor have different semantics.
+A microphone muted with its own button often still counts as open in Windows. To show that on a button, use one condition: `deck_meters_microphone_no_signal` is on. Even a quiet room usually gives some signal, so silence alone normally does not turn it on.
 
 ## Privacy
 
