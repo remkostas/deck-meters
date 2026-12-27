@@ -67,7 +67,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
                 lock (_gate) if (!_disposed)
                 {
                     ReconcileFallbacks();
-                    ReconcileDefault();
+                    ReconcileEndpoints();
                 }
             }
             finally { Interlocked.Exchange(ref _reconcileQueued, 0); }
@@ -104,30 +104,33 @@ internal sealed class MicrophoneMonitorPool : IDisposable
         }
     }
 
-    // A default choice is dynamic. Move only its subscribers; a named tile on the old
-    // endpoint must remain there. Capture streams themselves always use fixed endpoint IDs.
-    private void ReconcileDefault()
+    // Capture streams use fixed endpoint IDs, but a choice can start to mean another endpoint. The Windows
+    // default can change at any time. A name is only looked up again while its microphone is gone: it can come
+    // back with a new ID, for example on another USB port. Until then, a named tile stays where it is.
+    private void ReconcileEndpoints()
     {
         foreach (var pair in _entries.ToArray())
         {
-            if (pair.Key.StartsWith("selector:", StringComparison.OrdinalIgnoreCase)
-                || !pair.Value.HasDefault) continue;
-            string resolved;
-            try { resolved = _resolve(string.Empty); }
-            catch (Exception exception) when (exception is System.Runtime.InteropServices.COMException
-                or InvalidOperationException or UnauthorizedAccessException or InvalidCastException or ArgumentException)
-            { continue; }
-            if (StringComparer.OrdinalIgnoreCase.Equals(resolved, pair.Key)) continue;
-            if (!_entries.TryGetValue(resolved, out var target))
+            if (pair.Key.StartsWith("selector:", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var selector in pair.Value.SelectorsToResolve())
             {
-                target = new Entry(resolved, Release, QueueReconcile);
-                target.SetMonitor(_createMonitor(resolved, resolved, target.Publish, target.PublishLevel));
-                _entries.Add(resolved, target);
-            }
-            if (pair.Value.MoveDefaultTo(target))
-            {
-                _entries.Remove(pair.Key);
-                pair.Value.Dispose();
+                string resolved;
+                try { resolved = _resolve(selector); }
+                catch (Exception exception) when (exception is System.Runtime.InteropServices.COMException
+                    or InvalidOperationException or UnauthorizedAccessException or InvalidCastException or ArgumentException)
+                { continue; }
+                if (StringComparer.OrdinalIgnoreCase.Equals(resolved, pair.Key)) continue;
+                if (!_entries.TryGetValue(resolved, out var target))
+                {
+                    target = new Entry(resolved, Release, QueueReconcile);
+                    target.SetMonitor(_createMonitor(resolved, resolved, target.Publish, target.PublishLevel));
+                    _entries.Add(resolved, target);
+                }
+                if (pair.Value.MoveTo(target, selector))
+                {
+                    _entries.Remove(pair.Key);
+                    pair.Value.Dispose();
+                }
             }
         }
     }
@@ -156,6 +159,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
         private IDisposable? _monitor;
         private Entry? _replacement;
         private bool _disposed;
+        private volatile bool _missing;
 
         public string Identity { get; } = identity;
 
@@ -175,18 +179,23 @@ internal sealed class MicrophoneMonitorPool : IDisposable
             }
         }
 
-        public bool HasDefault
+        /// <summary>The choices that may mean another endpoint now: the default always, names while it is gone.</summary>
+        public string[] SelectorsToResolve()
         {
-            get { lock (_gate) return _subscribers.Any(subscriber => subscriber.Selector.Length == 0); }
+            lock (_gate)
+            {
+                return _subscribers.Select(subscriber => subscriber.Selector)
+                    .Where(selector => _missing || selector.Length == 0).Distinct().ToArray();
+            }
         }
 
         // Called with the pool gate held, so subscription releases cannot race with a move.
-        public bool MoveDefaultTo(Entry target)
+        public bool MoveTo(Entry target, string selector)
         {
             lock (_gate)
             lock (target._gate)
             {
-                foreach (var subscriber in _subscribers.Where(item => item.Selector.Length == 0).ToArray())
+                foreach (var subscriber in _subscribers.Where(item => item.Selector == selector).ToArray())
                 {
                     _subscribers.Remove(subscriber);
                     subscriber.Owner = target;
@@ -212,6 +221,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
         public void Publish(MeterReading reading)
         {
             Subscriber[] subscribers;
+            _missing = reading.Status == MeterStatus.NoDevice;
             lock (_gate) subscribers = _subscribers.ToArray();
             foreach (var subscriber in subscribers)
                 if (ReferenceEquals(subscriber.Owner, this)) subscriber.Publish(reading);
@@ -220,7 +230,7 @@ internal sealed class MicrophoneMonitorPool : IDisposable
                 if (reading.Status is MeterStatus.Sound or MeterStatus.Silent or MeterStatus.Muted)
                     reconcile(true);
             }
-            else if (subscribers.Any(item => item.Selector.Length == 0)) reconcile(false);
+            else if (_missing || subscribers.Any(item => item.Selector.Length == 0)) reconcile(false);
         }
 
         public void PublishLevel(double? level)

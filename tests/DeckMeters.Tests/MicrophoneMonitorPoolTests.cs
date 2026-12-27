@@ -344,6 +344,65 @@ public class MicrophoneMonitorPoolTests
         Assert.False(created[1].Monitor.Disposed);
     }
 
+    [Theory]
+    [InlineData("USB Audio")]
+    [InlineData("")]
+    public void Microphone_that_returns_with_a_new_endpoint_id_is_found_again(string selector)
+    {
+        string? endpoint = "endpoint:port1";
+        var created = new System.Collections.Concurrent.ConcurrentQueue<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(
+            _ => Volatile.Read(ref endpoint) ?? throw new InvalidOperationException("unplugged"),
+            (_, identity, publish, publishLevel) =>
+            {
+                var monitor = new FakeMonitor(identity, publish, publishLevel);
+                created.Enqueue(monitor);
+                return monitor;
+            });
+        var readings = new System.Collections.Concurrent.ConcurrentQueue<MeterReading>();
+        var levels = new SharedLevel();
+        var background = pool.Watch(selector, readings.Enqueue, levels, background: true);
+        var first = created.Single();
+        Volatile.Write(ref endpoint, null);
+        first.Publish(new MeterReading(MeterStatus.NoDevice));
+        Volatile.Write(ref endpoint, "endpoint:port2");
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            first.Publish(new MeterReading(MeterStatus.NoDevice));
+            Thread.Sleep(20);
+            return first.Disposed;
+        }, TimeSpan.FromSeconds(5)), "Still waiting for the old endpoint");
+
+        var active = Assert.Single(created, monitor => !monitor.Disposed);
+        Assert.Equal("endpoint:port2", active.Identity);
+        readings.Clear();
+        active.Publish(new MeterReading(MeterStatus.Sound));
+        active.PublishLevel(-19);
+        Assert.Single(readings);
+        Assert.Equal<double?>(-19, levels.Value);
+        background.Dispose();
+        Assert.True(active.Disposed);
+    }
+
+    [Fact]
+    public void Named_choice_is_not_looked_up_again_while_its_microphone_works()
+    {
+        var endpoint = "endpoint:one";
+        var created = new List<FakeMonitor>();
+        using var pool = new MicrophoneMonitorPool(_ => Volatile.Read(ref endpoint), (_, identity, publish, publishLevel) =>
+        {
+            var monitor = new FakeMonitor(identity, publish, publishLevel);
+            lock (created) created.Add(monitor);
+            return monitor;
+        });
+        using var tile = pool.Watch("USB Audio", _ => { });
+        Volatile.Write(ref endpoint, "endpoint:two");
+        created[0].Publish(new MeterReading(MeterStatus.Sound));
+        Thread.Sleep(200);
+        lock (created) Assert.Single(created);
+        Assert.False(created[0].Disposed);
+    }
+
     private static MicrophoneMonitorPool NewPool(List<FakeMonitor> created)
         => new(selector => selector, (_, identity, publish, publishLevel) =>
         {
@@ -358,7 +417,8 @@ public class MicrophoneMonitorPoolTests
         Action<double?> publishLevel) : IDisposable
     {
         public string Identity { get; } = identity;
-        public bool Disposed { get; private set; }
+        public bool Disposed { get => _disposed; private set => _disposed = value; }
+        private volatile bool _disposed;
         public void Publish(MeterReading reading) => publish(reading);
         public void PublishLevel(double? level) => publishLevel(level);
         public void Dispose() => Disposed = true;
