@@ -155,8 +155,9 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
         if (!OperatingSystem.IsWindows()) return;
         _microphonePool = new MicrophoneMonitorPool(
             WindowsMicrophone.ResolveDeviceId,
-            (selector, _, publish, publishLevel) =>
-                new MicrophoneMonitor(selector, false, publish, publishLevel, logger));
+            (selector, _, publish, publishLevel) => OperatingSystem.IsWindows()
+                ? new MicrophoneMonitor(selector, false, publish, publishLevel, logger)
+                : throw new PlatformNotSupportedException("Microphone capture requires Windows."));
         if (_backgroundEnabled)
         {
             _backgroundSubscription = _microphonePool.Watch(
