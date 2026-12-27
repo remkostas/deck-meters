@@ -5,6 +5,11 @@ your VoiceMeeter strips really have sound.
 
 <img src="docs/tiles.png" width="636" alt="Five tiles: talking, too loud, no sound, talking sideways and muted">
 
+## Install
+
+Download the `.macroDeckPlugin` file from [Releases](https://github.com/remkostas/deck-meters/releases), then choose
+Integrations > "Install from file…" in Macro Deck. It needs Macro Deck 3.1.2 or newer on Windows. This is an early version.
+
 ## Tiles
 
 | Tile | Shows |
@@ -41,5 +46,7 @@ macrodeck-plugin build --source src/DeckMeters --output artifacts
 ```
 
 Install the file from `artifacts` in Macro Deck under Integrations > Install from file.
+
+This is an independent project, not made or endorsed by Macro Deck, VoiceMeeter (VB-Audio) or Streamlabs.
 
 Made with help from AI (Claude). Licence: [Apache 2.0](LICENSE).
