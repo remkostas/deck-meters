@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using MacroDeck.Sdk.Variables;
 using Xunit;
 
 namespace DeckMeters.Tests;
@@ -10,6 +11,11 @@ public class MeterIntegrationTests
     public async Task Background_microphone_is_optional_and_off_by_default()
     {
         var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
+        var variable = integration.Variables.Single(item => item.Name == "deck_meters_microphone_no_signal");
+        Assert.Equal(MacroDeck.Sdk.Variables.VariableType.Boolean, variable.Type);
+        var reading = await integration.ReadAsync(variable.ResolvedId!);
+        Assert.Equal(VariableReading.Unavailable, reading);
+
         Assert.False(integration.RequiresConfiguration);
         Assert.False(integration.AllowsMultipleConfigurations);
 

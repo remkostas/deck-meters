@@ -27,7 +27,10 @@ Try each one that your change touches.
 
 - Saving the plugin's settings calls `ShutdownAsync` and then `InitializeAsync` on the same object. Everything must work again after that, also VoiceMeeter and Streamlabs.
 - A microphone can be missing at the start, disappear, or come back with another Windows ID, for example on another USB port.
+- When a microphone disconnects, clear its shared values as soon as the no-device reading arrives, before later capture callbacks.
 - The Windows default microphone can change while the plugin runs. A tile with a named microphone must not move along.
+- When the default moves to an already-watched microphone, its shared readings must not retain the old endpoint's silence or level before the next sample.
+- A source change must reset the no-signal state of the subscriber that moves to the new source.
 - "Windows default" and a name can mean the same microphone. Open it only once, also after it reconnects.
 - One tile can open while the last other one closes.
 - A variable without a value counts as below any number in a Macro Deck condition.
