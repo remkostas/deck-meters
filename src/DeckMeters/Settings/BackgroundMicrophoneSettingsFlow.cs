@@ -1,15 +1,27 @@
+using System.Globalization;
 using MacroDeck.Localization;
 using MacroDeck.Sdk.Actions;
 using MacroDeck.Sdk.ConfigFlow;
 
 namespace DeckMeters.Settings;
 
-/// <summary>Optional plugin-wide microphone selection; Macro Deck persists the completed config entry.</summary>
+/// <summary>Plugin-wide microphone settings; Macro Deck persists the completed config entry.</summary>
 internal sealed class BackgroundMicrophoneSettingsFlow(
     bool enabled,
     string device,
+    TimeSpan noSignalAfter,
     Func<IReadOnlyList<string>> connectedMicrophones) : IConfigFlow
 {
+    public const string NoSignalAfterKey = "noSignalSeconds";
+
+    private static readonly int[] NoSignalSeconds = [2, 5, 10, 30, 60];
+
+    /// <summary>The saved wait. Settings from before this choice have none and keep the default.</summary>
+    public static TimeSpan NoSignalAfter(string? saved)
+        => int.TryParse(saved, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && NoSignalSeconds.Contains(seconds)
+            ? TimeSpan.FromSeconds(seconds)
+            : NoSignalDetector.DefaultSilence;
+
     public Task<ConfigFlowResult> StartAsync(IConfigFlowContext context, CancellationToken cancellationToken)
         => Task.FromResult(ConfigFlowResult.Step(BuildStep()));
 
@@ -61,6 +73,18 @@ internal sealed class BackgroundMicrophoneSettingsFlow(
                     defaultValue: enabled ? "on" : "off"),
                 ActionParameter.Choice("device", options, label: LocalizedText.FromLiteral("Microphone"),
                     defaultValue: device),
+                ActionParameter.Choice(NoSignalAfterKey,
+                    [
+                        .. NoSignalSeconds.Select(seconds => new ActionParameterOption
+                        {
+                            Value = seconds.ToString(CultureInfo.InvariantCulture),
+                            Label = LocalizedText.FromLiteral($"{seconds} seconds"),
+                        }),
+                    ],
+                    label: LocalizedText.FromLiteral("Report \"no signal\" after"),
+                    description: LocalizedText.FromLiteral(
+                        "Choose longer if it turns on while you are just silent. A real mute then shows up later too. Also counts for microphone tiles."),
+                    defaultValue: noSignalAfter.TotalSeconds.ToString(CultureInfo.InvariantCulture)),
             ],
         };
     }

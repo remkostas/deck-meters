@@ -24,13 +24,14 @@ internal sealed class MicrophoneMonitor : IDisposable
     private readonly ILogger _logger;
     private readonly TimeSpan _interval;
     private readonly TimeSpan _retryDelay;
+    private readonly TimeSpan _noSignalAfter;
     private readonly ManualResetEventSlim _stop = new();
     private readonly Thread _thread;
     private int _disposed;
 
     [SupportedOSPlatform("windows")]
-    public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?> publishLevel, Action<bool?> publishNoSignal, ILogger logger)
-        : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishLevel, publishNoSignal, logger, Interval, RetryDelay)
+    public MicrophoneMonitor(string device, bool useEndpointId, Action<MeterReading> publish, Action<double?> publishLevel, Action<bool?> publishNoSignal, ILogger logger, TimeSpan noSignalAfter)
+        : this(() => new WindowsMicrophone(device, useEndpointId), publish, publishLevel, publishNoSignal, logger, Interval, RetryDelay, noSignalAfter)
     {
     }
 
@@ -41,10 +42,12 @@ internal sealed class MicrophoneMonitor : IDisposable
         Action<bool?> publishNoSignal,
         ILogger logger,
         TimeSpan interval,
-        TimeSpan retryDelay)
+        TimeSpan retryDelay,
+        TimeSpan? noSignalAfter = null)
     {
         (_open, _publish, _publishLevel, _publishNoSignal, _logger, _interval, _retryDelay)
             = (open, publish, publishLevel, publishNoSignal, logger, interval, retryDelay);
+        _noSignalAfter = noSignalAfter ?? NoSignalDetector.DefaultSilence;
         _thread = new Thread(Run) { IsBackground = true, Name = "Microphone level" };
         _thread.Start();
     }
@@ -68,7 +71,7 @@ internal sealed class MicrophoneMonitor : IDisposable
                 lastError = string.Empty;
                 var meter = new LevelMeter();
                 var recent = new RecentLevel();
-                var noSignal = new NoSignalDetector();
+                var noSignal = new NoSignalDetector(_noSignalAfter);
                 var clock = Stopwatch.StartNew();
                 while (!_stop.Wait(_interval))
                 {

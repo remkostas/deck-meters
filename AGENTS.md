@@ -32,6 +32,7 @@ Try each one that your change touches.
 - When the default moves to an already-watched microphone, its shared readings must not retain the old endpoint's silence or level before the next sample.
 - A source change must reset the no-signal state of the subscriber that moves to the new source.
 - "Windows default" and a name can mean the same microphone. Open it only once, also after it reconnects.
+- Noise reduction can give exact zero while an open microphone hears nobody talk. That looks the same as a microphone muted with its own button.
 - One tile can open while the last other one closes.
 - A variable without a value counts as below any number in a Macro Deck condition.
 

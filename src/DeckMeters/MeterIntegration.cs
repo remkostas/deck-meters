@@ -94,7 +94,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     {
         DisplayName = LocalizedText.FromLiteral("Microphone has no signal"),
         Description = LocalizedText.FromLiteral(
-            "On after two full seconds of zero signal from the microphone selected for deck_meters_microphone_db. Unavailable when no microphone is being measured or it is disconnected."),
+            "On after some seconds of zero signal from the microphone selected for deck_meters_microphone_db: two, or as chosen in the plugin's settings. Unavailable when no microphone is being measured or it is disconnected."),
     };
 
     private static readonly VariableDefinition Bitrate = Health(
@@ -123,6 +123,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     private IDisposable? _backgroundSubscription;
     private bool _backgroundEnabled;
     private string _backgroundDevice = string.Empty;
+    private TimeSpan _noSignalAfter = NoSignalDetector.DefaultSilence;
     private string _microphoneId = string.Empty;
     private string _voiceMeeterId = string.Empty;
 
@@ -147,7 +148,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
     public bool ServesConfigUiTree => false;
 
     public IConfigFlow CreateConfigFlow()
-        => new BackgroundMicrophoneSettingsFlow(_backgroundEnabled, _backgroundDevice, ConnectedMicrophones);
+        => new BackgroundMicrophoneSettingsFlow(_backgroundEnabled, _backgroundDevice, _noSignalAfter, ConnectedMicrophones);
 
     public async Task InitializeAsync(IIntegrationContext context)
     {
@@ -163,12 +164,15 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
         ResetMicrophoneResources();
         _backgroundEnabled = false;
         _backgroundDevice = string.Empty;
+        _noSignalAfter = NoSignalDetector.DefaultSilence;
         var entries = await context.Config.GetEntriesAsync();
         if (entries.FirstOrDefault() is { } entry)
         {
             _backgroundEnabled = string.Equals(
                 await context.Config.GetStringAsync(entry.Id, "enabled"), "on", StringComparison.OrdinalIgnoreCase);
             _backgroundDevice = await context.Config.GetStringAsync(entry.Id, "device") ?? string.Empty;
+            _noSignalAfter = BackgroundMicrophoneSettingsFlow.NoSignalAfter(
+                await context.Config.GetStringAsync(entry.Id, BackgroundMicrophoneSettingsFlow.NoSignalAfterKey));
         }
 
         if (!OperatingSystem.IsWindows()) return;
@@ -182,7 +186,7 @@ public sealed class MeterIntegration(ILogger<MeterIntegration> logger)
             WindowsMicrophone.ResolveDeviceId,
             (selector, identity, publish, publishLevel, publishNoSignal) =>
                 new MicrophoneMonitor(selector, !identity.StartsWith("selector:", StringComparison.OrdinalIgnoreCase),
-                    publish, publishLevel, publishNoSignal, logger));
+                    publish, publishLevel, publishNoSignal, logger, _noSignalAfter));
         if (_backgroundEnabled)
         {
             _backgroundSubscription = _microphonePool.Watch(
