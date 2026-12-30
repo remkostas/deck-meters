@@ -29,10 +29,14 @@ public sealed class RecentLevel
     }
 }
 
-/// <summary>Detects uninterrupted exact-zero peaks from capture start; any positive peak clears immediately.</summary>
-internal sealed class NoSignalDetector
+/// <summary>
+/// Detects uninterrupted exact-zero peaks from capture start; any positive peak clears immediately. Noise
+/// reduction can also give exact zero while nobody talks, so the user can choose a longer wait.
+/// </summary>
+internal sealed class NoSignalDetector(TimeSpan requiredSilence)
 {
-    private static readonly TimeSpan RequiredSilence = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan DefaultSilence = TimeSpan.FromSeconds(2);
+
     private TimeSpan _silentSince;
 
     public bool Next(float peak, TimeSpan now)
@@ -43,6 +47,6 @@ internal sealed class NoSignalDetector
             return false;
         }
 
-        return now - _silentSince >= RequiredSilence;
+        return now - _silentSince >= requiredSilence;
     }
 }

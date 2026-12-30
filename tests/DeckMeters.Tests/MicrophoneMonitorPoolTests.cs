@@ -277,6 +277,38 @@ public class MicrophoneMonitorPoolTests
     }
 
     [Fact]
+    public void Monitor_uses_the_chosen_wait_for_no_signal()
+    {
+        using var reported = new ManualResetEventSlim();
+        var early = 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var monitor = new MicrophoneMonitor(
+            () => new SilentCapture(),
+            _ => { },
+            _ => { },
+            noSignal =>
+            {
+                if (noSignal != true) return;
+                if (clock.Elapsed < TimeSpan.FromSeconds(3)) Interlocked.Increment(ref early);
+                reported.Set();
+            },
+            NullLogger.Instance,
+            TimeSpan.FromMilliseconds(5),
+            TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromSeconds(3)); // longer than the default, so a wait that is not passed on fails here
+
+        Assert.True(reported.Wait(TimeSpan.FromSeconds(20)));
+        Assert.Equal(0, early);
+    }
+
+    private sealed class SilentCapture : IMicrophoneCapture
+    {
+        public string Name => "Silent";
+        public (float Peak, bool Muted) Read() => (0, false);
+        public void Dispose() { }
+    }
+
+    [Fact]
     public void Reconnected_fallback_merges_without_a_new_watch()
     {
         var connected = false;

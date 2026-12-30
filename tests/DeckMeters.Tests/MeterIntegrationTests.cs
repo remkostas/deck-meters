@@ -48,6 +48,50 @@ public class MeterIntegrationTests
                 .GetValue(monitor)!).IsCancellationRequested;
     }
 
+    [Theory]
+    [InlineData("30", "30")]
+    [InlineData(null, "2")] // settings saved before this choice existed
+    [InlineData("nonsense", "2")]
+    public async Task The_saved_wait_is_read_again_after_saving_the_settings(string? saved, string shown)
+    {
+        var integration = new MeterIntegration(NullLogger<MeterIntegration>.Instance);
+        var context = System.Reflection.DispatchProxy.Create<MacroDeck.Sdk.IIntegrationContext, SavedContext>();
+        ((SavedContext)(object)context).Wait = saved;
+
+        await integration.ShutdownAsync();
+        await integration.InitializeAsync(context);
+
+        var fields = (await integration.CreateConfigFlow().StartAsync(null!, default)).NextStep!.Fields;
+        var field = fields.Single(item => item.Name == "noSignalSeconds");
+        Assert.Equal(shown, field.DefaultValue);
+        Assert.Contains(field.Options!, option => option.Value == shown);
+        Assert.Equal("off", fields.Single(item => item.Name == "enabled").DefaultValue);
+        await integration.ShutdownAsync();
+    }
+
+    public class SavedContext : System.Reflection.DispatchProxy
+    {
+        public string? Wait { get; set; }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+        {
+            var config = System.Reflection.DispatchProxy.Create<MacroDeck.Sdk.ConfigFlow.IIntegrationConfig, SavedConfig>();
+            ((SavedConfig)(object)config).Wait = Wait;
+            return config;
+        }
+    }
+
+    public class SavedConfig : System.Reflection.DispatchProxy
+    {
+        public string? Wait { get; set; }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => method!.Name == "GetEntriesAsync"
+                ? Task.FromResult<IReadOnlyList<MacroDeck.Sdk.ConfigFlow.ConfigEntrySnapshot>>(
+                    [new(Guid.NewGuid(), "Background microphone")])
+                : Task.FromResult((string?)args![1] == "noSignalSeconds" ? Wait : null);
+    }
+
     public class EmptyContext : System.Reflection.DispatchProxy
     {
         protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)

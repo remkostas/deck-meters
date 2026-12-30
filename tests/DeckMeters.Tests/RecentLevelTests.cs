@@ -23,7 +23,7 @@ public class RecentLevelTests
     [Fact]
     public void No_signal_requires_two_full_seconds_including_the_initial_capture_interval()
     {
-        var detector = new NoSignalDetector();
+        var detector = new NoSignalDetector(NoSignalDetector.DefaultSilence);
         Assert.False(detector.Next(0, At(0)));
         Assert.False(detector.Next(0, At(1.999)));
         Assert.True(detector.Next(0, At(2)));
@@ -32,13 +32,23 @@ public class RecentLevelTests
     [Fact]
     public void A_short_silence_gap_and_any_positive_peak_reset_the_no_signal_delay()
     {
-        var detector = new NoSignalDetector();
+        var detector = new NoSignalDetector(NoSignalDetector.DefaultSilence);
         Assert.False(detector.Next(0, At(0)));
         Assert.False(detector.Next(0, At(1.5)));
         Assert.False(detector.Next(0.0000001f, At(1.6)));
         Assert.False(detector.Next(0, At(3.599)));
         Assert.True(detector.Next(0, At(3.6)));
         Assert.False(detector.Next(float.Epsilon, At(3.61)));
+    }
+
+    [Fact]
+    public void A_longer_chosen_wait_bridges_a_pause_and_still_clears_at_once()
+    {
+        var detector = new NoSignalDetector(At(10));
+        Assert.False(detector.Next(0.1f, At(1)));
+        Assert.False(detector.Next(0, At(10.9)));
+        Assert.True(detector.Next(0, At(11)));
+        Assert.False(detector.Next(float.Epsilon, At(11.05)));
     }
 
     [Fact]
